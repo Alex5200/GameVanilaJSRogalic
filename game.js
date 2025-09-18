@@ -14,9 +14,11 @@ $(document).ready(function () {
     enemies: [],
     swords: [],
     potions: [],
+    portals: [], // порталы
     lastEnemyMove: 0,
-    mobileMode: false, // Флаг мобильного режима
+    turnBased: false, // Флаг пошагового режима
     turnCount: 0,
+    level: 1, // текущий уровень
   };
 
   // Создание UI элементов
@@ -30,7 +32,7 @@ $(document).ready(function () {
       '<input type="range" id="modeSlider" min="0" max="1" value="0">'
     );
     const $sliderLabels = $(
-      '<div class="slider-labels"><span>ПК режим</span><span>Мобильный режим</span></div>'
+      '<div class="slider-labels"><span>ПК режим</span><span>мобильный режим</span></div>'
     );
 
     $sliderContainer.append($slider, $sliderLabels);
@@ -60,8 +62,8 @@ $(document).ready(function () {
 
     // Обработчики событий для ползунка
     $slider.on('input', function () {
-      gameState.mobileMode = $(this).val() === '1';
-      if (gameState.mobileMode) {
+      gameState.turnBased = $(this).val() === '1';
+      if (gameState.turnBased) {
         $('.joystick-container').show();
         showTurnIndicator();
       } else {
@@ -83,7 +85,7 @@ $(document).ready(function () {
   function showTurnIndicator() {
     $('.turn-indicator').remove();
     const $indicator = $(
-      `<div class="turn-indicator">Ход игрока: ${gameState.turnCount}</div>`
+      `<div class="turn-indicator">Уровень: ${gameState.level} | Ход: ${gameState.turnCount}</div>`
     );
     $('.game-controls').append($indicator);
   }
@@ -94,9 +96,9 @@ $(document).ready(function () {
     render();
   }
 
-  // Завершить ход в мобильном режиме
+  // Завершить ход в пошаговом режиме
   function endTurn() {
-    if (gameState.mobileMode) {
+    if (gameState.turnBased) {
       moveEnemies();
       gameState.turnCount++;
       showTurnIndicator();
@@ -109,6 +111,7 @@ $(document).ready(function () {
     gameState.map = Array(HEIGHT)
       .fill()
       .map(() => Array(WIDTH).fill(1)); // 1 = стена
+    gameState.portals = []; // очищаем порталы
   }
 
   // Генерация комнат
@@ -118,8 +121,8 @@ $(document).ready(function () {
     for (let i = 0; i < roomCount; i++) {
       const roomWidth = Math.floor(Math.random() * 6) + 3; // 3-8
       const roomHeight = Math.floor(Math.random() * 6) + 3;
-      const startX = Math.floor(Math.random() * (WIDTH - roomWidth - 1)) + 1;
-      const startY = Math.floor(Math.random() * (HEIGHT - roomHeight - 1)) + 1;
+      const startX = Math.floor(Math.random() * (WIDTH - roomWidth - 2)) + 1;
+      const startY = Math.floor(Math.random() * (HEIGHT - roomHeight - 2)) + 1;
 
       for (let y = startY; y < startY + roomHeight; y++) {
         for (let x = startX; x < startX + roomWidth; x++) {
@@ -129,19 +132,21 @@ $(document).ready(function () {
     }
   }
 
-  // Проходы
-  function generatePassages() {
+  // Проходы на всю карту
+  function generateFullPassages() {
+    // Горизонтальные проходы на всю ширину
     const hCount = Math.floor(Math.random() * 3) + 3; // 3-5
     for (let i = 0; i < hCount; i++) {
-      const y = Math.floor(Math.random() * HEIGHT);
+      const y = Math.floor(Math.random() * (HEIGHT - 2)) + 1; // Не на краях
       for (let x = 0; x < WIDTH; x++) {
         gameState.map[y][x] = 0;
       }
     }
 
-    const vCount = Math.floor(Math.random() * 3) + 3;
+    // Вертикальные проходы на всю высоту
+    const vCount = Math.floor(Math.random() * 3) + 3; // 3-5
     for (let i = 0; i < vCount; i++) {
-      const x = Math.floor(Math.random() * WIDTH);
+      const x = Math.floor(Math.random() * (WIDTH - 2)) + 1; // Не на краях
       for (let y = 0; y < HEIGHT; y++) {
         gameState.map[y][x] = 0;
       }
@@ -167,6 +172,7 @@ $(document).ready(function () {
     if (gameState.enemies.some((e) => e.x === x && e.y === y)) return true;
     if (gameState.swords.some((s) => s.x === x && s.y === y)) return true;
     if (gameState.potions.some((p) => p.x === x && p.y === y)) return true;
+    if (gameState.portals.some((p) => p.x === x && p.y === y)) return true;
     return false;
   }
 
@@ -179,6 +185,15 @@ $(document).ready(function () {
       const idx = Math.floor(Math.random() * empty.length);
       const tile = empty.splice(idx, 1)[0];
       list.push({ x: tile.x, y: tile.y, type });
+    }
+  }
+
+  // Создание портала
+  function createPortal() {
+    const empty = getEmptyTiles();
+    if (empty.length > 0) {
+      const portalPos = empty[Math.floor(Math.random() * empty.length)];
+      gameState.portals = [{ x: portalPos.x, y: portalPos.y, type: 'portal' }];
     }
   }
 
@@ -228,28 +243,42 @@ $(document).ready(function () {
           $tile.addClass('potion');
         }
 
+        // Порталы
+        if (gameState.portals.some((p) => p.x === x && p.y === y)) {
+          $tile.addClass('portal');
+        }
+
         $field.append($tile);
       }
     }
   }
 
-  // Перемещение героя - логика та же
+  // Перемещение героя
   function moveHero(dx, dy) {
     const newX = gameState.hero.x + dx;
     const newY = gameState.hero.y + dy;
 
-    // Проверка границ
+    // Проверка выхода за границы карты
     if (newX < 0 || newX >= WIDTH || newY < 0 || newY >= HEIGHT) {
-      // В мобильном режиме просто игнорируем выход за границы
-      if (gameState.mobileMode) {
-        return;
-      }
-      // В ПК режиме тоже игнорируем (как в оригинале)
+      // Перегенерировать уровень
+      gameState.level++;
+      initGame();
       return;
     }
 
     // Проверка стен
     if (gameState.map[newY][newX] === 1) return;
+
+    // Проверка на портал
+    const portalIdx = gameState.portals.findIndex(
+      (p) => p.x === newX && p.y === newY
+    );
+    if (portalIdx !== -1) {
+      // Переход на следующий уровень
+      gameState.level++;
+      initGame();
+      return;
+    }
 
     // Проверка на зелье
     const potionIdx = gameState.potions.findIndex(
@@ -279,9 +308,12 @@ $(document).ready(function () {
     // Атака соседних врагов
     attackAdjacentEnemies();
 
-    // В мобильном режиме враги двигаются только по команде "Конец хода"
-    if (!gameState.mobileMode) {
-      // ПК режим - автоматическое движение врагов
+    // Проверка на победу (все враги убиты)
+    checkVictory();
+
+    // В пошаговом режиме враги двигаются только по команде "Конец хода"
+    if (!gameState.turnBased) {
+      // Реал-тайм логика
       gameState.lastEnemyMove++;
       if (gameState.lastEnemyMove > 3) {
         moveEnemies();
@@ -306,6 +338,8 @@ $(document).ready(function () {
 
           if (enemy.health <= 0) {
             gameState.enemies.splice(i, 1);
+            // Проверка на победу после убийства врага
+            checkVictory();
           }
           break;
         }
@@ -313,7 +347,15 @@ $(document).ready(function () {
     }
   }
 
-  // Движение врагов - логика та же
+  // Проверка на победу
+  function checkVictory() {
+    if (gameState.enemies.length === 0 && gameState.portals.length === 0) {
+      createPortal();
+      render();
+    }
+  }
+
+  // Движение врагов
   function moveEnemies() {
     for (let enemy of gameState.enemies) {
       const tries = [...DIRECTIONS].sort(() => Math.random() - 0.5);
@@ -346,7 +388,7 @@ $(document).ready(function () {
       ) {
         gameState.hero.health -= 5;
         if (gameState.hero.health <= 0) {
-          alert('Вас убили!');
+          alert(`Вас убили! Достигнут уровень: ${gameState.level}`);
           location.reload();
         }
       }
@@ -362,20 +404,67 @@ $(document).ready(function () {
       return true;
     if (gameState.swords.some((s) => s.x === x && s.y === y)) return true;
     if (gameState.potions.some((p) => p.x === x && p.y === y)) return true;
+    if (gameState.portals.some((p) => p.x === x && p.y === y)) return true;
     return false;
   }
 
   // Инициализация
   function initGame() {
+    let attempts = 0;
+    const MAX_ATTEMPTS = 10;
+
+    while (attempts < MAX_ATTEMPTS) {
+      initMap();
+      generateRooms();
+      generateFullPassages();
+
+      const empty = getEmptyTiles();
+      if (empty.length === 0) {
+        attempts++;
+        continue;
+      }
+
+      const heroPos = empty[Math.floor(Math.random() * empty.length)];
+      gameState.hero.x = heroPos.x;
+      gameState.hero.y = heroPos.y;
+      gameState.hero.health = 100; // восстанавливаем здоровье при новом уровне
+
+      gameState.enemies = [];
+      placeItems(10, gameState.enemies, 'enemy');
+      gameState.enemies.forEach((e) => (e.health = 30));
+
+      gameState.swords = [];
+      gameState.potions = [];
+      placeItems(2, gameState.swords, 'sword');
+      placeItems(10, gameState.potions, 'potion');
+
+      gameState.portals = []; // очищаем порталы
+
+      // Проверяем достижимость всех предметов
+      if (validateMap()) {
+        render();
+        showTurnIndicator();
+        return;
+      }
+
+      attempts++;
+    }
+
+    // Если не удалось создать достижимую карту, создаем простую
     initMap();
-    generateRooms();
-    generatePassages();
+    // Создаем сетку проходов
+    for (let y = 0; y < HEIGHT; y += 2) {
+      for (let x = 0; x < WIDTH; x++) {
+        gameState.map[y][x] = 0;
+      }
+    }
+    for (let x = 0; x < WIDTH; x += 2) {
+      for (let y = 0; y < HEIGHT; y++) {
+        gameState.map[y][x] = 0;
+      }
+    }
 
     const empty = getEmptyTiles();
-    if (empty.length === 0) {
-      console.error('Нет пустых клеток!');
-      return;
-    }
     const heroPos = empty[Math.floor(Math.random() * empty.length)];
     gameState.hero.x = heroPos.x;
     gameState.hero.y = heroPos.y;
@@ -389,14 +478,61 @@ $(document).ready(function () {
     placeItems(2, gameState.swords, 'sword');
     placeItems(10, gameState.potions, 'potion');
 
+    gameState.portals = [];
+
     render();
     showTurnIndicator();
   }
 
+  // BFS для проверки достижимости
+  function isReachable(start, targets) {
+    const visited = new Set();
+    const queue = [start];
+    visited.add(`${start.x},${start.y}`);
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+
+      if (targets.some((t) => t.x === current.x && t.y === current.y)) {
+        return true;
+      }
+
+      for (let dir of DIRECTIONS) {
+        const newX = current.x + dir.x;
+        const newY = current.y + dir.y;
+        const key = `${newX},${newY}`;
+
+        if (
+          newX >= 0 &&
+          newX < WIDTH &&
+          newY >= 0 &&
+          newY < HEIGHT &&
+          gameState.map[newY][newX] === 0 &&
+          !visited.has(key)
+        ) {
+          visited.add(key);
+          queue.push({ x: newX, y: newY });
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function validateMap() {
+    const allItems = [
+      ...gameState.enemies,
+      ...gameState.swords,
+      ...gameState.potions,
+    ];
+    if (allItems.length === 0) return false;
+    return isReachable({ x: gameState.hero.x, y: gameState.hero.y }, allItems);
+  }
+
   // Клавиши
   $(document).on('keydown', function (e) {
-    // В мобильном режиме используем только джойстик
-    if (gameState.mobileMode) {
+    // В пошаговом режиме используем только джойстик
+    if (gameState.turnBased) {
       switch (e.key.toLowerCase()) {
         case 'arrowup':
         case 'w':
@@ -428,7 +564,7 @@ $(document).ready(function () {
           break;
       }
     } else {
-      // В ПК режиме обычное управление
+      // В реал-тайме обычное управление
       switch (e.key.toLowerCase()) {
         case 'w':
         case 'arrowup':
@@ -586,6 +722,22 @@ const styles = `
   
   .joystick-btn:active, .action-btn:active, .end-turn-btn:active {
       transform: scale(0.95);
+  }
+  
+  /* Стили для портала */
+  .portal {
+      background: linear-gradient(135deg, #00c9ff, #92fe9d) !important;
+      border-radius: 50%;
+      position: relative;
+  }
+  
+  .portal::before {
+      content: "🌀";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 20px;
   }
   
   @media (max-width: 768px) {
