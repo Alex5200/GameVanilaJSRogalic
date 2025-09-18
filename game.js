@@ -10,7 +10,16 @@ $(document).ready(function () {
 
   let gameState = {
     map: [],
-    hero: { x: 0, y: 0, health: 100, maxHealth: 100, attack: 10 },
+    hero: {
+      x: 0,
+      y: 0,
+      health: 100,
+      maxHealth: 100,
+      attack: 10,
+      xp: 0,
+      level: 1,
+      xpToNextLevel: 100,
+    },
     enemies: [],
     swords: [],
     potions: [],
@@ -18,7 +27,7 @@ $(document).ready(function () {
     lastEnemyMove: 0,
     turnBased: false, // Флаг пошагового режима
     turnCount: 0,
-    level: 1, // текущий уровень
+    gameLevel: 1, // текущий уровень игры
   };
 
   // Создание UI элементов
@@ -85,7 +94,11 @@ $(document).ready(function () {
   function showTurnIndicator() {
     $('.turn-indicator').remove();
     const $indicator = $(
-      `<div class="turn-indicator">Уровень: ${gameState.level} | Ход: ${gameState.turnCount}</div>`
+      `<div class="turn-indicator">
+        Уровень игры: ${gameState.gameLevel} | 
+        Герой: ${gameState.hero.level} (${gameState.hero.xp}/${gameState.hero.xpToNextLevel} XP) | 
+        Ход: ${gameState.turnCount}
+      </div>`
     );
     $('.game-controls').append($indicator);
   }
@@ -104,6 +117,32 @@ $(document).ready(function () {
       showTurnIndicator();
       render();
     }
+  }
+
+  // Повышение уровня героя
+  function levelUp() {
+    gameState.hero.level++;
+    gameState.hero.maxHealth += 20;
+    gameState.hero.health = gameState.hero.maxHealth;
+    gameState.hero.attack += 5;
+    gameState.hero.xpToNextLevel = Math.floor(
+      gameState.hero.xpToNextLevel * 1.5
+    );
+
+    // Визуальный эффект повышения уровня
+    console.log(`Герой достиг уровня ${gameState.hero.level}!`);
+  }
+
+  // Получение XP
+  function gainXP(amount) {
+    gameState.hero.xp += amount;
+
+    // Проверка на повышение уровня
+    while (gameState.hero.xp >= gameState.hero.xpToNextLevel) {
+      levelUp();
+    }
+
+    showTurnIndicator();
   }
 
   // Инициализация карты
@@ -231,6 +270,8 @@ $(document).ready(function () {
           $tile.append(
             `<div class="health-text">${Math.ceil(enemy.health)}</div>`
           );
+          // Отображаем уровень врага
+          $tile.append(`<div class="enemy-level">${enemy.level}</div>`);
         }
 
         // Мечи
@@ -261,7 +302,7 @@ $(document).ready(function () {
     // Проверка выхода за границы карты
     if (newX < 0 || newX >= WIDTH || newY < 0 || newY >= HEIGHT) {
       // Перегенерировать уровень
-      gameState.level++;
+      gameState.gameLevel++;
       initGame();
       return;
     }
@@ -275,7 +316,7 @@ $(document).ready(function () {
     );
     if (portalIdx !== -1) {
       // Переход на следующий уровень
-      gameState.level++;
+      gameState.gameLevel++;
       initGame();
       return;
     }
@@ -287,7 +328,7 @@ $(document).ready(function () {
     if (potionIdx !== -1) {
       gameState.hero.health = Math.min(
         gameState.hero.maxHealth,
-        gameState.hero.health + 30
+        gameState.hero.health + 20
       );
       gameState.potions.splice(potionIdx, 1);
     }
@@ -297,7 +338,7 @@ $(document).ready(function () {
       (s) => s.x === newX && s.y === newY
     );
     if (swordIdx !== -1) {
-      gameState.hero.attack += 5;
+      gameState.hero.attack += 3;
       gameState.swords.splice(swordIdx, 1);
     }
 
@@ -337,6 +378,12 @@ $(document).ready(function () {
           enemy.health -= gameState.hero.attack;
 
           if (enemy.health <= 0) {
+            // Получение XP за убийство врага (зависит от уровня врага и уровня игры)
+            const xpGained = Math.floor(
+              10 * enemy.level * (1 + gameState.gameLevel * 0.1)
+            );
+            gainXP(xpGained);
+
             gameState.enemies.splice(i, 1);
             // Проверка на победу после убийства врага
             checkVictory();
@@ -386,9 +433,13 @@ $(document).ready(function () {
         Math.abs(enemy.y - gameState.hero.y) <= 1 &&
         (enemy.x !== gameState.hero.x || enemy.y !== gameState.hero.y)
       ) {
-        gameState.hero.health -= 5;
+        // Урон зависит от уровня врага и уровня игры
+        const damage = Math.floor(3 + enemy.level + gameState.gameLevel * 0.5);
+        gameState.hero.health -= damage;
         if (gameState.hero.health <= 0) {
-          alert(`Вас убили! Достигнут уровень: ${gameState.level}`);
+          alert(
+            `Вас убили! Достигнут уровень: ${gameState.gameLevel}, уровень героя: ${gameState.hero.level}`
+          );
           location.reload();
         }
       }
@@ -427,16 +478,39 @@ $(document).ready(function () {
       const heroPos = empty[Math.floor(Math.random() * empty.length)];
       gameState.hero.x = heroPos.x;
       gameState.hero.y = heroPos.y;
-      gameState.hero.health = 100; // восстанавливаем здоровье при новом уровне
+      gameState.hero.health = gameState.hero.maxHealth; // восстанавливаем здоровье при новом уровне
 
       gameState.enemies = [];
-      placeItems(10, gameState.enemies, 'enemy');
-      gameState.enemies.forEach((e) => (e.health = 30));
+      placeItems(
+        Math.min(15, 5 + gameState.gameLevel),
+        gameState.enemies,
+        'enemy'
+      );
+
+      // Устанавливаем уровни врагов в зависимости от уровня игры
+      gameState.enemies.forEach((e) => {
+        e.level = Math.max(
+          1,
+          Math.floor(
+            gameState.gameLevel * 0.5 +
+              Math.random() * gameState.gameLevel * 0.5
+          )
+        );
+        e.health = 20 + e.level * 5;
+      });
 
       gameState.swords = [];
       gameState.potions = [];
-      placeItems(2, gameState.swords, 'sword');
-      placeItems(10, gameState.potions, 'potion');
+      placeItems(
+        Math.max(1, Math.floor(3 - gameState.gameLevel * 0.1)),
+        gameState.swords,
+        'sword'
+      );
+      placeItems(
+        Math.max(3, Math.floor(8 - gameState.gameLevel * 0.2)),
+        gameState.potions,
+        'potion'
+      );
 
       gameState.portals = []; // очищаем порталы
 
@@ -471,7 +545,10 @@ $(document).ready(function () {
 
     gameState.enemies = [];
     placeItems(10, gameState.enemies, 'enemy');
-    gameState.enemies.forEach((e) => (e.health = 30));
+    gameState.enemies.forEach((e) => {
+      e.level = Math.max(1, Math.floor(gameState.gameLevel * 0.3));
+      e.health = 20 + e.level * 5;
+    });
 
     gameState.swords = [];
     gameState.potions = [];
@@ -640,6 +717,7 @@ const styles = `
       font-weight: bold;
       display: inline-block;
       box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+      font-size: 12px;
   }
   
   .joystick-container {
@@ -740,6 +818,20 @@ const styles = `
       font-size: 20px;
   }
   
+  /* Стили для уровня врага */
+  .enemy-level {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      background: #ff0000;
+      color: white;
+      font-size: 10px;
+      font-weight: bold;
+      padding: 1px 3px;
+      border-radius: 3px;
+      z-index: 2;
+  }
+  
   @media (max-width: 768px) {
       .field {
           margin-bottom: 200px;
@@ -764,6 +856,11 @@ const styles = `
       .slider-labels {
           width: 150px;
           font-size: 12px;
+      }
+      
+      .turn-indicator {
+          font-size: 10px;
+          padding: 3px 10px;
       }
   }
   
